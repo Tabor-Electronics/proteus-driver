@@ -76,6 +76,72 @@ def record_length_for_symbols(symbol_rate: float, adc_rate: float, decimation: i
     return int(min(maximum, max(960, -(-n // 96) * 96)))
 
 
+def _wr(inst, cmd: str) -> None:
+    from .afg import _check  # same per-command error check as the AFG
+    inst.write(cmd)
+    _check(inst, cmd)
+
+
+def upload_iq(inst, channel: int, w, segment: int | None = None) -> dict:
+    """Write one IQ segment (I,Q interleaved, 16-bit) into a channel's memory.
+
+    `w` is an IQWaveform or a complex array (full scale |I|, |Q| = 1). The length must be a
+    multiple of 32 IQ samples. The DAC is set to 2.5 GS/s while writing (16-bit mode), so
+    upload every segment first, then call set_duc(). VSG.play() does both for one segment.
+
+    >>> import numpy as np
+    >>> from proteus_driver import Proteus
+    >>> with Proteus.connect("sim") as p:
+    ...     upload_iq(p, 1, np.full(2048, 1 + 1j), segment=1)       # a full-scale "on" pulse
+    {'channel': 1, 'segment': 1, 'iq_pairs': 2048}
+    """
+    from .afg import _check
+    if not isinstance(w, IQWaveform):
+        iq = np.asarray(w, dtype=complex)
+        w = IQWaveform(iq=iq, symbols=np.empty(0, complex), modulation="custom",
+                       symbol_rate=1.0, iq_rate=1.0, filter="none", alpha=0.0)
+    if w.iq.size % 32:
+        raise ValueError(f"IQ segment length {w.iq.size} is not a multiple of 32 samples")
+    seg = segment or channel
+    codes = w.interleaved_codes(16)
+    with inst.lock:
+        inst.write("*CLS")                       # start with an empty error queue
+        _wr(inst, f":INST:CHAN {channel}")
+        _wr(inst, ":FREQ:RAST 2.5e9")            # 16-bit DAC mode while writing
+        _wr(inst, ":INIT:CONT ON")
+        _wr(inst, f":TRAC:DEF {seg},{codes.size}")
+        _wr(inst, f":TRAC:SEL {seg}")
+        inst.t.write_binary(":TRAC:DATA 0,#", codes.astype("<u2").tobytes())
+        _check(inst, f":TRAC:DATA ({codes.size * 2} bytes, interleaved IQ)")
+    return {"channel": channel, "segment": seg, "iq_pairs": int(w.iq.size)}
+
+
+def set_duc(inst, channel: int, iq_rate: float, interpolation: int = 8, cf: float = 1e9,
+            six_db: bool = False, _select: bool = True) -> dict:
+    """Put a channel in IQ (DUC) mode: interpolation, one interleaved IQ stream, DAC clock
+    iq_rate x interpolation, NCO at `cf`. Call after the segments are uploaded.
+
+    >>> from proteus_driver import Proteus
+    >>> with Proteus.connect("sim") as p:
+    ...     set_duc(p, 3, iq_rate=1.1e9, interpolation=8, cf=2.422e9)
+    {'channel': 3, 'dac_rate': 8800000000.0, 'cf': 2422000000.0}
+    """
+    if interpolation not in INTERPOLATIONS:
+        raise ValueError(f"interpolation must be one of {INTERPOLATIONS}")
+    check_iq_rates(iq_rate, interpolation)
+    with inst.lock:
+        if _select:                              # VSG.play has just selected it
+            _wr(inst, f":INST:CHAN {channel}")
+        _wr(inst, ":SOUR:MODE DUC")
+        CHANNEL_MODE[channel] = "DUC"
+        _wr(inst, f":SOUR:INT X{interpolation}")
+        _wr(inst, ":SOUR:IQM ONE")
+        _wr(inst, f":FREQ:RAST {iq_rate * interpolation:.12g}")
+        _wr(inst, f":SOUR:NCO:CFR1 {cf:.12g}")
+        _wr(inst, f":SOUR:NCO:SIXD1 {'ON' if six_db else 'OFF'}")
+    return {"channel": channel, "dac_rate": iq_rate * interpolation, "cf": cf}
+
+
 class VSG:
     """Plays an IQ waveform through the digital up-converter of one TX channel."""
 
@@ -99,33 +165,12 @@ class VSG:
         if interpolation not in INTERPOLATIONS:
             raise ValueError(f"interpolation must be one of {INTERPOLATIONS}")
         check_iq_rates(w.iq_rate, interpolation)
-        seg = segment or channel
-        codes = w.interleaved_codes(16)
-        from .afg import _check  # same per-command error check as the AFG
-
-        def wr(cmd: str) -> None:
-            self.inst.write(cmd)
-            _check(self.inst, cmd)
-
         with self.inst.lock:
-            self.inst.write("*CLS")                      # start with an empty error queue
-            wr(f":INST:CHAN {channel}")
-            wr(":FREQ:RAST 2.5e9")                       # 16-bit DAC mode while writing
-            wr(":INIT:CONT ON")
-            wr(f":TRAC:DEF {seg},{codes.size}")
-            wr(f":TRAC:SEL {seg}")
-            self.inst.t.write_binary(":TRAC:DATA 0,#", codes.astype("<u2").tobytes())
-            _check(self.inst, f":TRAC:DATA ({codes.size * 2} bytes, interleaved IQ)")
-            wr(":SOUR:MODE DUC")
-            CHANNEL_MODE[channel] = "DUC"
-            wr(f":SOUR:INT X{interpolation}")
-            wr(":SOUR:IQM ONE")
-            wr(f":FREQ:RAST {w.iq_rate * interpolation:.12g}")
-            wr(f":SOUR:NCO:CFR1 {cf:.12g}")
-            wr(f":SOUR:NCO:SIXD1 {'ON' if six_db else 'OFF'}")
-            wr(f":FUNC:MODE:SEGM {seg}")
+            seg = upload_iq(self.inst, channel, w, segment)["segment"]
+            set_duc(self.inst, channel, w.iq_rate, interpolation, cf, six_db, _select=False)
+            _wr(self.inst, f":FUNC:MODE:SEGM {seg}")
             if output:
-                wr(":OUTP ON")
+                _wr(self.inst, ":OUTP ON")
         return {"dac_rate": w.iq_rate * interpolation, "iq_pairs": w.iq.size, "segment": seg}
 
     def stop(self, channel: int = 1) -> None:
@@ -148,9 +193,14 @@ class IQReceiver(Digitizer):
         return self.settings.sample_rate / self.decimation if self.settings else 0.0
 
     def configure(self, channel: int = 1, cf: float = 1e9, adc_rate: float = 2.25e9,
-                  length: int = 9600, range: str = "HIGH") -> None:
+                  length: int = 9600, range: str = "HIGH", trigger: str = "CPU") -> None:
+        """length counts I and Q words (2 per complex sample), rounded down to a multiple of 96.
+        trigger: CPU (free-running) or TASK1..TASK4 (from a task table), as for the Digitizer."""
+        from .digitizer import TRIGGERS
         if channel not in (1, 2):
             raise ValueError("RX channel must be 1 or 2")
+        if trigger.upper() not in TRIGGERS:
+            raise ValueError(f"trigger must be one of {TRIGGERS}")
         length = int(length) // 96 * 96                  # frame length: multiple of 96
         w = self.inst.write
         with self.inst.lock:
@@ -164,7 +214,7 @@ class IQReceiver(Digitizer):
             w(f":DIG:DDC:PHAS{channel} 0")
             w(":DIG:DDC:CLKS AWG")
             w(":DIG:CHAN:STATE ENAB")
-            w(":DIG:TRIG:SOURCE CPU")
+            w(f":DIG:TRIG:SOURCE {trigger.upper()}")
             w(f":DIG:ACQuire:FRAM:DEF 1,{length}")
             w(":DIG:ACQuire:FRAM:CAPT 1,1")
             w(":DIG:DATA:SEL ALL")
@@ -181,7 +231,7 @@ class IQReceiver(Digitizer):
             raise RuntimeError("digitizer reported a data size of 0 bytes")
         self.cf = cf
         self.settings = ScopeSettings(channel=channel, sample_rate=adc_rate, length=length,
-                                      range=range)
+                                      range=range, trigger=trigger.upper())
 
     def acquire_iq(self) -> np.ndarray:
         """One capture as complex samples at iq_rate, scaled to about +/-1.

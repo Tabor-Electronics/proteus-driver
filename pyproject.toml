@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "proteus-driver"
-version = "0.1.1"
+version = "0.1.2"
 description = "Python driver for the Tabor Proteus AWG/AWT: connection, SCPI, direct and IQ playback, capture, signal building and analysis"
 readme = "README.md"
 license = {text = "MIT"}

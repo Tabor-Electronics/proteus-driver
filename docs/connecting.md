@@ -7,7 +7,7 @@ connection is closed when you're done, even after an error.
 
 | Kind | Options | Needs | For |
 |---|---|---|---|
-| `"sim"` | none | nothing | Development and tests; no instrument |
+| `"sim"` | `loopback={rx: tx}` (default `{1: 1, 2: 2}`) | nothing | Development and tests; no instrument. TX channels are looped back to RX inputs. |
 | `"lan"` | `host`, `port=5025`, `timeout_ms=10000` | the `lan` extra | Benchtop units on the network |
 | `"dll"` | `slot_id=None` (first found) | the `dll` extra and Tabor's Proteus driver | PXIe chassis through `TEPAdmin.dll` |
 

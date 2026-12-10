@@ -65,6 +65,31 @@ with Proteus.connect("sim") as p:
     VSG(p).play(w, channel=1, cf=1e9, interpolation=8)
 ```
 
+## Several segments and pulse trains
+
+`VSG.play()` handles one segment. To play several, for example an "on" and an "off" segment
+for a pulse train, upload each with `rf.upload_iq()`, switch the DUC on once with
+`rf.set_duc()`, and sequence them with a task table:
+
+```python
+import numpy as np
+
+from proteus_driver import Proteus
+from proteus_driver.rf import set_duc, upload_iq
+from proteus_driver.tasks import Task, write_task_table
+
+with Proteus.connect("sim") as p:
+    upload_iq(p, 1, np.full(2048, 1 + 1j), segment=1)      # on: 1.86 us at 1.1 GS/s
+    upload_iq(p, 1, np.zeros(1024), segment=2)             # off: 0.93 us
+    set_duc(p, 1, iq_rate=1.1e9, interpolation=8, cf=2.422e9)
+    write_task_table(p, 1, [Task(1, digitizer_trigger=True), Task(2, loops=10)])
+    p.write(":OUTP ON")
+```
+
+Upload all the segments **before** `set_duc()`: each upload sets the DAC to 2.5 GS/s while
+it writes. `digitizer_trigger=True` lets a capture start exactly at that task (see
+[capturing](capture.md#timing-between-captures)).
+
 ## Impairments
 
 Add noise and IQ errors to a waveform before you play it, to test a receiver or check a

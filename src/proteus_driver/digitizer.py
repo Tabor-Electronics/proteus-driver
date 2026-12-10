@@ -28,6 +28,7 @@ ADC_MAX = (1 << ADC_BITS) - 1          # 4095
 ADC_MID = (ADC_MAX + 1) // 2           # 2048
 
 RANGES = ("HIGH", "MED", "LOW")
+TRIGGERS = ("CPU", "TASK1", "TASK2", "TASK3", "TASK4", "EXT", "CH1", "CH2")
 
 
 @dataclass
@@ -36,6 +37,8 @@ class ScopeSettings:
     sample_rate: float = 5.4e9         # ADC sample clock, samples/s
     length: int = 19200                # samples per capture (frame length)
     range: str = "HIGH"                # input range: HIGH / MED / LOW
+    trigger: str = "CPU"               # CPU = free-running; TASK1..TASK4 = from a task table
+                                       # (tasks.Task(digitizer_trigger=True)); EXT, CH1, CH2
 
 
 class Digitizer:
@@ -52,6 +55,8 @@ class Digitizer:
             raise ValueError("digitizer channel must be 1 or 2")
         if s.range.upper() not in RANGES:
             raise ValueError(f"range must be one of {RANGES}")
+        if s.trigger.upper() not in TRIGGERS:
+            raise ValueError(f"trigger must be one of {TRIGGERS}")
         w = self.inst.write
         with self.inst.lock:
             w(":DIG:INIT OFF")
@@ -61,7 +66,7 @@ class Digitizer:
             w(f":DIG:CHAN:SEL {s.channel}")
             w(":DIG:CHAN:STATE ENAB")
             w(f":DIG:CHAN:RANG {s.range.upper()}")
-            w(":DIG:TRIG:SOURCE CPU")              # free-run; triggering is done in software
+            w(f":DIG:TRIG:SOURCE {s.trigger.upper()}")   # CPU: free-run, trigger in software
             w(f":DIG:ACQuire:FRAM:DEF 1,{int(s.length)}")
             w(":DIG:ACQuire:FRAM:CAPT 1,1")
             w(":DIG:DATA:SEL ALL")
@@ -92,6 +97,25 @@ class Digitizer:
     def acquire(self) -> np.ndarray:
         """Capture one frame and return it as raw ADC codes (uint16)."""
         return np.frombuffer(self.acquire_raw(), dtype="<u2")
+
+    def set_trigger(self, source: str) -> None:
+        """Change the trigger source without reconfiguring: CPU (free-running) or TASK1..4."""
+        if source.upper() not in TRIGGERS:
+            raise ValueError(f"trigger must be one of {TRIGGERS}")
+        with self.inst.lock:
+            self.inst.write(f":DIG:TRIG:SOURCE {source.upper()}")
+        if self.settings is not None:
+            self.settings.trigger = source.upper()
+
+    def set_range(self, rng: str) -> None:
+        """Change the input range (HIGH, MED, LOW) without reconfiguring."""
+        if rng.upper() not in RANGES:
+            raise ValueError(f"range must be one of {RANGES}")
+        with self.inst.lock:
+            self.inst.write(f":DIG:CHAN:SEL {self.settings.channel if self.settings else 1}")
+            self.inst.write(f":DIG:CHAN:RANG {rng.upper()}")
+        if self.settings is not None:
+            self.settings.range = rng.upper()
 
     def stop(self) -> None:
         with self.inst.lock:

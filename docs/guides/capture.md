@@ -31,8 +31,8 @@ with Proteus.connect("sim") as p:
 - **Use `dig.actual_rate`**, the rate the digitizer reports it is running at, not the one
   you asked for.
 - **Length** is in samples. Input **range** is `HIGH`, `MED` or `LOW`.
-- Triggering is done in software (`find_trigger`) on a free-running capture. Hardware
-  trigger sources are on the to-do list.
+- By default triggering is done in software (`find_trigger`) on a free-running capture. To
+  start captures from the TX instead, see [timing between captures](#timing-between-captures).
 
 ## IQ through the DDC
 
@@ -56,7 +56,22 @@ with Proteus.connect("sim") as p:
 
 ## Timing between captures
 
-Captures are free-running: the start of a capture isn't tied to where a looping TX
-waveform is. To measure an absolute delay (a cable, a radar echo), you need a fixed time
-reference: a capture triggered from the TX (planned through the task table) or a
-reference path captured at the same time.
+By default captures are free-running (`trigger="CPU"`): a capture can start anywhere in a
+looping TX waveform. To measure an absolute delay (a cable, a radar echo), give the capture a
+fixed time reference: play the TX from a [task table](iq-playback.md#several-segments-and-pulse-trains)
+with `digitizer_trigger=True` on the task that should start the capture, and set the
+digitizer to trigger from it:
+
+```python
+from proteus_driver import Proteus
+from proteus_driver.digitizer import Digitizer, ScopeSettings
+
+with Proteus.connect("sim") as p:
+    dig = Digitizer(p)
+    dig.configure(ScopeSettings(channel=1, sample_rate=5.4e9, length=19200, trigger="TASK1"))
+    dig.set_trigger("CPU")          # back to free-running, without reconfiguring
+```
+
+The trigger is generated inside the instrument, so there is no cable and no jitter from the
+PC. Whether the capture sequence's `:DIG:TRIG:IMM` overrides a TASK trigger is still to be
+confirmed on hardware (see [hardware rules](../hardware-rules.md)).

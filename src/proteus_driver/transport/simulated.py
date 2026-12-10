@@ -33,8 +33,12 @@ _HDR = re.compile(r"^\s*([:*]?[A-Za-z][A-Za-z0-9:]*)\s*(.*)$")   # digits allowe
 class SimulatedTransport(Transport):
     description = "Simulator"
 
-    def __init__(self, model: str = "P2584M", channels: int = 4):
+    def __init__(self, model: str = "P2584M", channels: int = 4,
+                 loopback: dict[int, int] | None = None):
+        """loopback: which TX channel each RX input is cabled to; default TX 1 -> RX 1 and
+        TX 2 -> RX 2. For TX 3 cabled to RX 1: loopback={1: 3}."""
         self.model, self.channels = model, channels
+        self.loopback = {1: 1, 2: 2, **(loopback or {})}
         self._open = False
         self.state: dict[tuple[int, str], str] = {}
         self.channel = 1
@@ -45,6 +49,9 @@ class SimulatedTransport(Transport):
         self.dig = {"freq": 5.4e9, "chan": 1, "frames": 1, "length": 19200, "range": "HIGH",
                     "ddc": "REAL", "ddc_cf": {1: 1e9, 2: 1e9}}
         self._rng = np.random.default_rng(1)
+        # task tables per channel: composer rows being edited, and the table written to the channel
+        self.task_comp: dict[int, dict] = {}
+        self.task_table: dict[int, list[dict]] = {}
 
     def open(self) -> None:
         self._open = True
@@ -86,6 +93,8 @@ class SimulatedTransport(Transport):
             return ""
         if hdr.startswith(":DIG"):
             return self._dig(hdr, arg)
+        if hdr.startswith(":TASK:COMP"):
+            return self._task(hdr, arg)
         if hdr.endswith("?"):
             return self.state.get((self.channel, hdr[:-1]), "0")
         if arg.endswith("?"):  # e.g. ':VOLT MAX?'
@@ -109,6 +118,66 @@ class SimulatedTransport(Transport):
             return self._capture(num_bytes // 2).astype("<u2").tobytes()
         return bytes(num_bytes)
 
+    # -- task table ------------------------------------------------------------
+    def _task(self, hdr: str, arg: str) -> str:
+        """Task composer: :TASK:COMP:LENG n, :SEL i, :SEGM s, :LOOP n, :NEXT1 j, :DTR ON, :WRITE."""
+        comp = self.task_comp.setdefault(self.channel, {"len": 0, "sel": 1, "rows": {}})
+        key = hdr[len(":TASK:COMP"):].lstrip(":")
+        if key == "LENG" and arg:
+            comp["len"], comp["rows"] = int(arg), {}
+        elif key == "SEL" and arg:
+            comp["sel"] = int(arg)
+        elif key == "WRITE":
+            n = comp["len"]
+            if n < 1:
+                raise ScpiError(":TASK:COMP:WRITE with no tasks (set :TASK:COMP:LENG first)")
+            rows = []
+            for i in range(1, n + 1):
+                r = comp["rows"].get(i, {})
+                rows.append({"segm": int(r.get("SEGM", 1)), "loop": int(r.get("LOOP", 1)),
+                             "next": int(r.get("NEXT1", i % n + 1)),
+                             "dtr": str(r.get("DTR", "OFF")).upper() in ("ON", "1")})
+            self.task_table[self.channel] = rows
+        elif key.endswith("?"):
+            return str(comp["rows"].get(comp["sel"], {}).get(key[:-1], "0"))
+        elif arg:
+            comp["rows"].setdefault(comp["sel"], {})[key] = arg
+        return ""
+
+    def _playing(self, ch: int) -> tuple[bytes | None, int, int | None]:
+        """The samples channel `ch` is looping: one segment, or the task table played through
+        once (each task's segment repeated `loop` times, following NEXT1 back to task 1).
+        Also returns where the first task with a digitizer trigger (DTR) starts, in bytes."""
+        mode = (self.state.get((ch, ":SOUR:FUNC:MODE")) or self.state.get((ch, ":FUNC:MODE"))
+                or "").upper()
+        table = self.task_table.get(ch)
+        if mode.startswith("TASK") and table:
+            parts, i, pos, trig = [], 1, 0, None
+            for _ in range(1000):
+                row = table[i - 1]
+                if row["segm"] not in self.segments:
+                    return None, 16, None
+                if row["dtr"] and trig is None:
+                    trig = pos
+                chunk = self.segments[row["segm"]] * row["loop"]
+                parts.append(chunk)
+                pos += len(chunk)
+                i = row["next"] if 1 <= row["next"] <= len(table) else 1
+                if i == 1:
+                    break
+            return b"".join(parts), self.seg_bits.get(table[0]["segm"], 16), trig
+        seg = int(self.state.get((ch, ":FUNC:MODE:SEGM"), "0") or 0)
+        if seg not in self.segments:
+            return None, 16, None
+        return self.segments[seg], self.seg_bits.get(seg, 16), None
+
+    def _start(self, length: int, trig_bytes: int | None, bytes_per_sample: int) -> float:
+        """Where a capture starts in the loop, in samples: at the task's digitizer trigger when
+        the digitizer triggers from a task, otherwise anywhere (free-running)."""
+        if self.dig.get("trig", "CPU").startswith("TASK") and trig_bytes is not None:
+            return trig_bytes / bytes_per_sample
+        return self._rng.uniform(0, length)
+
     # -- digitizer -------------------------------------------------------------
     def _dig(self, hdr: str, arg: str) -> str:
         d = self.dig
@@ -120,6 +189,11 @@ class SimulatedTransport(Transport):
             d["ddc"] = arg.upper()[:4]
         if hdr.startswith(":DIG:DDC:CFR") and arg and hdr[-1].isdigit():
             d["ddc_cf"][int(hdr[-1])] = float(arg)
+        if hdr in (":DIG:TRIG:SOURCE", ":DIG:TRIG:SOUR") and arg:
+            d["trig"] = arg.upper()
+            return ""
+        if hdr in (":DIG:TRIG:SOURCE?", ":DIG:TRIG:SOUR?"):
+            return d.get("trig", "CPU")
         if hdr == ":DIG:FREQ?":
             return repr(d["freq"])
         if hdr == ":DIG:CHAN:RANG?":
@@ -136,22 +210,39 @@ class SimulatedTransport(Transport):
         return ""
 
     def _capture(self, n: int) -> np.ndarray:
-        """What a loopback cable from AWG channel N to digitizer input N would show."""
-        d, ch = self.dig, self.dig["chan"]
+        """What a loopback cable from a TX channel to this digitizer input would show."""
+        d = self.dig
+        ch = self.loopback.get(d["chan"], d["chan"])
         noise = self._rng.normal(0, 2.0, n)
         st = lambda h, default: self.state.get((ch, h), default)
-        seg = int(st(":FUNC:MODE:SEGM", "0") or 0)
-        if st(":OUTP", "OFF").upper() not in ("ON", "1") or seg not in self.segments:
+        data, bits, trig = self._playing(ch)
+        if st(":OUTP", "OFF").upper() not in ("ON", "1") or data is None:
             return np.clip(np.round(2048 + noise), 0, 4095).astype(np.uint16)
-        if self.seg_bits.get(seg, 16) == 8:
-            wave = np.frombuffer(self.segments[seg], dtype=np.uint8).astype(np.float64) / 127.5 - 1.0
-        else:
-            wave = np.frombuffer(self.segments[seg], dtype="<u2").astype(np.float64) / 32767.5 - 1.0
         awg_rate = float(st(":FREQ:RAST", "2.5e9"))
         vpp = float(st(":VOLT", "0.5"))
-        # random start phase each capture, like a free-running real capture
-        t = (self._rng.uniform(0, len(wave)) + np.arange(n) * awg_rate / d["freq"]) % len(wave)
-        v = np.interp(t, np.arange(len(wave) + 1), np.append(wave, wave[0])) * vpp / 2
+        if st(":SOUR:MODE", "").upper().startswith("DUC"):
+            # IQ mode: the DAC plays Re{(I + jQ) e^(j 2 pi f_nco t)} = I cos - Q sin
+            codes = np.frombuffer(data, dtype="<u2").astype(np.float64) / 32767.5 - 1
+            iq = codes[0::2] + 1j * codes[1::2]
+            interp = int(re.sub(r"\D", "", st(":SOUR:INT", "X8")) or 8)
+            iq_rate = awg_rate / interp
+            t0 = self._start(iq.size, trig, 4) / iq_rate
+            ts = t0 + np.arange(n) / d["freq"]
+            idx = (ts * iq_rate) % iq.size
+            k = np.arange(iq.size + 1)
+            z = np.interp(idx, k, np.append(iq.real, iq.real[0])) + \
+                1j * np.interp(idx, k, np.append(iq.imag, iq.imag[0]))
+            nco = float(st(":SOUR:NCO:CFR1", "1e9"))
+            v = np.clip((z * np.exp(2j * np.pi * nco * ts)).real, -1, 1) * vpp / 2
+        else:
+            if bits == 8:
+                wave = np.frombuffer(data, dtype=np.uint8).astype(np.float64) / 127.5 - 1.0
+            else:
+                wave = np.frombuffer(data, dtype="<u2").astype(np.float64) / 32767.5 - 1.0
+            # free-running: random start each capture; task-triggered: at the trigger
+            start = self._start(len(wave), trig, bits // 8)
+            t = (start + np.arange(n) * awg_rate / d["freq"]) % len(wave)
+            v = np.interp(t, np.arange(len(wave) + 1), np.append(wave, wave[0])) * vpp / 2
         codes = 2048 + v / (_RANGE_VPP.get(d["range"], 1.0) / 2) * 2048 + noise
         return np.clip(np.round(codes), 0, 4095).astype(np.uint16)
 
@@ -161,22 +252,23 @@ class SimulatedTransport(Transport):
         Baseband = TX IQ shifted by (TX NCO - RX NCO), at the RX IQ rate, with a random
         time and phase offset per capture, a little noise and a small RX LO leakage.
         """
-        d, ch = self.dig, self.dig["chan"]
+        d = self.dig
+        ch = self.loopback.get(d["chan"], d["chan"])
         n = n_words // 2
         st = lambda h, default: self.state.get((ch, h), default)
         rx_rate = d["freq"] / SIM_DDC_DECIMATION
         noise = (self._rng.normal(0, 1, n) + 1j * self._rng.normal(0, 1, n)) * 10 ** (-55 / 20)
         y = noise + 0.0015                                     # LO leakage, about -50 dBc
-        seg = int(st(":FUNC:MODE:SEGM", "0") or 0)
+        data, _, trig = self._playing(ch)
         duc = st(":SOUR:MODE", "").upper().startswith("DUC")
-        if duc and st(":OUTP", "OFF").upper() in ("ON", "1") and seg in self.segments:
-            codes = np.frombuffer(self.segments[seg], dtype="<u2").astype(np.float64) / 32767.5 - 1
+        if duc and st(":OUTP", "OFF").upper() in ("ON", "1") and data is not None:
+            codes = np.frombuffer(data, dtype="<u2").astype(np.float64) / 32767.5 - 1
             tx = codes[0::2] + 1j * codes[1::2]
             interp = int(re.sub(r"\D", "", st(":SOUR:INT", "X8")) or 8)
             tx_rate = float(st(":FREQ:RAST", "9e9")) / interp
-            df = float(st(":SOUR:NCO:CFR1", "1e9")) - d["ddc_cf"].get(ch, 1e9)
+            df = float(st(":SOUR:NCO:CFR1", "1e9")) - d["ddc_cf"].get(d["chan"], 1e9)
             if abs(df) < rx_rate / 2:
-                t = self._rng.uniform(0, tx.size / tx_rate) + np.arange(n) / rx_rate
+                t = self._start(tx.size, trig, 4) / tx_rate + np.arange(n) / rx_rate
                 idx = (t * tx_rate) % tx.size
                 k = np.arange(tx.size + 1)
                 sig = np.interp(idx, k, np.append(tx.real, tx.real[0])) + \

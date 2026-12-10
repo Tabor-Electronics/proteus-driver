@@ -55,7 +55,8 @@ The DACs are dual-channel chips (TI DAC38RF83): channels 1 and 2 share one, as d
 | RX channel 2 through the DDC | `:DIG:DDC:CFR2` / `:DIG:DDC:PHAS2` | To confirm | — |
 | Frame length | multiple of 96 words | Confirmed in use | rounded down in `IQReceiver.configure()` |
 | One digitizer mode at a time | real or DDC | Confirmed | gr-proteus refuses mixing |
-| Hardware trigger sources (`CH1`, `EXT`, `TASK1`) | capture-complete handshake | To confirm | software trigger only today |
+| Trigger from a task (`:TASK:COMP:DTR ON`, `:DIG:TRIG:SOUR TASK1`) | used in Tabor's AWT pulse-modulation example | In use; exact timing to confirm | `ScopeSettings.trigger`, `tasks.Task(digitizer_trigger=True)` |
+| `:DIG:TRIG:IMM` in the capture sequence with a TASK trigger: ignored, or forces a capture? | the example sends it for both trigger sources | To confirm | sent for every source today |
 
 ## Commands
 
