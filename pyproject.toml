@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "proteus-driver"
+version = "0.1.0"
+description = "Python driver for the Tabor Proteus AWG/AWT: connection, SCPI, direct and IQ playback, capture, signal building and analysis"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+lan = ["pyvisa", "pyvisa-py"]   # LAN socket transport
+dll = ["pythonnet>=3.0"]        # TEPAdmin.dll transport (Windows)
+dev = ["pytest", "ruff"]
+docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
+
+[project.urls]
+Documentation = "https://tabor-electronics.github.io/proteus-driver/"
+Source = "https://github.com/Tabor-Electronics/proteus-driver"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"proteus_driver.commands" = ["*.json"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+# The examples in the docstrings are tests too, so the documentation can't drift from the code.
+testpaths = ["tests", "src/proteus_driver"]
+addopts = "--doctest-modules"

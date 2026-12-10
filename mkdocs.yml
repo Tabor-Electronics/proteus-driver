@@ -1,0 +1,71 @@
+site_name: proteus-driver
+site_description: Python driver for the Tabor Proteus AWG / AWT
+site_url: https://tabor-electronics.github.io/proteus-driver/
+repo_url: https://github.com/Tabor-Electronics/proteus-driver
+repo_name: Tabor-Electronics/proteus-driver
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+  palette:
+    - scheme: default
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - scheme: slate
+      toggle: {icon: material/brightness-4, name: Light mode}
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - The Proteus instrument: instrument.md
+  - Connecting: connecting.md
+  - Guides:
+      - Direct playback: guides/direct-playback.md
+      - IQ playback: guides/iq-playback.md
+      - Capturing: guides/capture.md
+      - Analysing signals: guides/analysis.md
+      - SCPI commands: guides/scpi.md
+  - Hardware rules: hardware-rules.md
+  - Troubleshooting: troubleshooting.md
+  - Hardware and WDS notes: wds-notes.md
+  - API reference:
+      - Proteus and Channel: api/instrument.md
+      - Direct playback (afg, waveplan): api/direct.md
+      - IQ playback and capture (rf): api/rf.md
+      - Digitizer: api/digitizer.md
+      - Signals: api/signals.md
+      - Analysis (vsa): api/vsa.md
+      - Transports and discovery: api/transport.md
+      - Command table: api/commands.md
+  - Contributing: contributing.md
+  - Changelog: changelog.md
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: true
+            show_root_heading: true
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+            filters: ["!^_"]
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
