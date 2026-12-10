@@ -72,9 +72,11 @@ class SimulatedTransport(Transport):
         if not m:
             raise ScpiError(f"bad command {cmd!r}")
         hdr, arg = m.group(1).upper(), m.group(2).strip()
-        if arg == "?":  # ':VOLT?' splits as hdr=':VOLT', arg='?'
-            hdr, arg = hdr + "?", ""
+        if arg.startswith("?"):  # ':VOLT?' -> hdr=':VOLT', arg='?'; ':INST:CHAN? MAX' -> arg='? MAX'
+            hdr, arg = hdr + "?", arg[1:].strip()
         if hdr in (":INST:CHAN", ":INST:SEL", ":INST:CHAN?", ":INST:SEL?"):
+            if hdr.endswith("?") and arg.upper().startswith("MAX"):
+                return str(self.channels)
             if hdr.endswith("?") or not arg:
                 return str(self.channel)
             ch = int(arg)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Simulator: queries with an argument, such as `:INST:CHAN? MAX` (channel count), are
+  answered instead of raising. Needed by the Proteus MCP server.
+
 ## 0.1.0
 
 First release as a separate package. The code comes from Proteus Studio 0.1 (the

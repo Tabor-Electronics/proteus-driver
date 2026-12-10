@@ -2,15 +2,36 @@
 
 ## Install
 
-The driver needs Python 3.10 or newer and NumPy. With Anaconda, in an **Anaconda Prompt**:
+The driver needs Python 3.10 or newer and NumPy. With Anaconda, in an **Anaconda Prompt**,
+first make an environment:
+
+```bat
+conda create -n proteus python=3.12 -y
+conda activate proteus
+```
+
+**To use the driver** (no clone needed), install it straight from GitHub:
+
+```bat
+pip install "proteus-driver[lan] @ git+https://github.com/Tabor-Electronics/proteus-driver"
+```
+
+**To work on the driver**, or to run its tests, clone it and install it editable:
 
 ```bat
 cd %USERPROFILE%\PycharmProjects
 git clone https://github.com/Tabor-Electronics/proteus-driver.git
-conda create -n proteus python=3.12 -y
-conda activate proteus
 pip install -e "proteus-driver[lan,dev]"
 ```
+
+!!! note "Updating"
+    After `git pull` in a cloned repo, nothing needs reinstalling: editable installs (`-e`) run
+    the code in place. The one exception is a change of version number in `pyproject.toml`: then run
+    `pip install -e .` in that repo again so pip sees the new version.
+
+!!! note "PyPI"
+    The packages aren't on PyPI yet, so a plain `pip install proteus-driver` doesn't work yet.
+    Publishing there (and then on conda-forge) is planned; these commands will get shorter then.
 
 Pick the extras you need:
 
@@ -21,7 +42,7 @@ Pick the extras you need:
 | `dev` | pytest, ruff | Running the tests and the linter |
 | `docs` | mkdocs-material, mkdocstrings | Building this documentation |
 
-Check the install. No hardware is needed:
+Check a cloned install. No hardware is needed:
 
 ```bat
 cd proteus-driver

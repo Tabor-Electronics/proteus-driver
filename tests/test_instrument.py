@@ -30,3 +30,10 @@ def test_download_segment():
 def test_dac_scaling():
     codes = to_dac_codes([-1.0, 0.0, 1.0])
     assert codes.tolist() == [0, 32768, 65535]
+
+
+def test_simulator_answers_queries_with_arguments():
+    p = Proteus.connect("sim")
+    assert p.query(":INST:CHAN? MAX") == "4"          # channel count
+    assert p.query(":INST:CHAN?") == "1"
+    assert p.query(":VOLT MAX?") == "1.2"

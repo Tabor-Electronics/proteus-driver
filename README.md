@@ -20,15 +20,33 @@ blocks).
 
 ## Install
 
-In an Anaconda Prompt:
+In an Anaconda Prompt, first make an environment:
+
+```bat
+conda create -n proteus python=3.12 -y
+conda activate proteus
+```
+
+**To use it** (no clone needed), install straight from GitHub:
+
+```bat
+pip install "proteus-driver[lan] @ git+https://github.com/Tabor-Electronics/proteus-driver"
+```
+
+**To work on it**, clone it and install it editable, so your changes take effect at once:
 
 ```bat
 cd %USERPROFILE%\PycharmProjects
 git clone https://github.com/Tabor-Electronics/proteus-driver.git
-conda create -n proteus python=3.12 -y
-conda activate proteus
 pip install -e "proteus-driver[lan,dev]"
 ```
+
+After `git pull` in a cloned repo, nothing needs reinstalling: editable installs (`-e`) run
+the code in place. The one exception is a change of version number in `pyproject.toml`: then run
+`pip install -e .` in that repo again so pip sees the new version.
+
+The packages aren't on PyPI yet, so a plain `pip install proteus-driver` doesn't work yet.
+Publishing there (and then on conda-forge) is planned; these commands will get shorter then.
 
 Extras: `lan` (network), `dll` (TEPAdmin.dll on Windows), `dev` (tests and lint), `docs`
 (building the documentation).
