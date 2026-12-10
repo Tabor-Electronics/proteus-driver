@@ -35,7 +35,8 @@ mkdocs build --strict
 ```
 
 `pytest` also runs the examples in the docstrings and every simulator example in these pages.
-GitHub runs the same three on every push and pull request.
+GitHub runs the same three on every push and pull request: the tests on Python 3.10 and 3.12,
+the docs build on 3.12 (build the docs with Python 3.11 or newer).
 
 ## Rules
 

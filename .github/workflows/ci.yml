@@ -9,14 +9,21 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false               # a failure on one Python doesn't cancel the others
       matrix:
         python-version: ["3.10", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev,docs]"
+      - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest
-      - run: mkdocs build --strict
+      # The docs are built once, on 3.12: on 3.10 pip picks a pymdown-extensions /
+      # mkdocstrings pair that can't render the API pages. docs.yml publishes from 3.12 too.
+      - name: Build docs
+        if: matrix.python-version == '3.12'
+        run: |
+          pip install -e ".[docs]"
+          mkdocs build --strict
