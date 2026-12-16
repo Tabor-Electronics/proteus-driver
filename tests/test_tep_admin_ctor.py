@@ -42,3 +42,31 @@ def test_falls_back_to_no_callback(monkeypatch):
         raise RuntimeError("delegate type not found")
     monkeypatch.setattr(tep_admin, "_delegate_for", broken)
     assert tep_admin._make_admin(Py3Style, on_log).cb is None
+
+
+class FakeAdmin:
+    def __init__(self):
+        self.calls = []
+
+    def Close(self):
+        self.calls.append("Close")
+
+    def Dispose(self):
+        self.calls.append("Dispose")
+
+    def CloseInstrument(self, instr_id):
+        self.calls.append("CloseInstrument")
+
+
+class FakeInst:
+    InstrId = 1
+
+
+def test_close_disposes_admin_once():
+    t = tep_admin.TepAdminTransport.__new__(tep_admin.TepAdminTransport)
+    admin = FakeAdmin()
+    t._admin, t._inst = admin, FakeInst()
+    t.close()
+    t.close()                                    # second close (atexit) does nothing
+    assert admin.calls == ["CloseInstrument", "Close", "Dispose"]
+    assert t._admin is None and t._inst is None

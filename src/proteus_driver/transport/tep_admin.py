@@ -21,6 +21,7 @@ Signatures used:
 """
 from __future__ import annotations
 
+import atexit
 import logging
 import os
 
@@ -96,8 +97,18 @@ class TepAdminTransport(Transport):
             self._admin.CloseInstrument(self._inst.InstrId)
             self._inst = None
         if self._admin is not None:
-            self._admin.Close()
-            self._admin = None
+            admin, self._admin = self._admin, None
+            try:
+                admin.Close()
+            finally:
+                # Run the DLL's cleanup now, while Python is alive. Left to the .NET
+                # finalizer it runs at process exit, fires one last log event into the
+                # (already shut down) Python callback and crashes with
+                # System.AccessViolationException.
+                try:
+                    admin.Dispose()
+                except Exception as exc:  # noqa: BLE001 - older DLLs may not expose it
+                    log.debug("CProteusAdmin.Dispose() not available: %s", exc)
 
     @property
     def is_open(self) -> bool:
@@ -149,6 +160,7 @@ class TepAdminTransport(Transport):
             log.debug("TEPAdmin: %s", e.Message)
 
         self._admin = _make_admin(CProteusAdmin, _on_log)
+        atexit.register(self.close)  # dispose before Python shuts down, even if not closed
         rc = self._admin.Open()  # WDS treats any non-zero return as failure
         if rc != 0:
             raise ConnectionError(f"CProteusAdmin.Open() returned {rc}")
