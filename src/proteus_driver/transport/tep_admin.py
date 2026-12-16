@@ -148,10 +148,45 @@ class TepAdminTransport(Transport):
         def _on_log(sender, e):  # forward driver log messages to Python logging
             log.debug("TEPAdmin: %s", e.Message)
 
-        self._admin = CProteusAdmin(_on_log)
+        self._admin = _make_admin(CProteusAdmin, _on_log)
         rc = self._admin.Open()  # WDS treats any non-zero return as failure
         if rc != 0:
             raise ConnectionError(f"CProteusAdmin.Open() returned {rc}")
+
+
+def _delegate_for(CProteusAdmin, func):
+    """Wrap a Python function in the .NET delegate type CProteusAdmin's constructor takes.
+
+    pythonnet 2 did this by itself; pythonnet 3 needs the delegate built explicitly.
+    """
+    import importlib
+
+    import clr  # pythonnet
+
+    ctor = clr.GetClrType(CProteusAdmin).GetConstructors()[0]
+    ptype = ctor.GetParameters()[0].ParameterType
+    obj = importlib.import_module(ptype.Namespace)
+    for part in ptype.FullName[len(ptype.Namespace) + 1:].split("+"):   # nested types
+        obj = getattr(obj, part)
+    return obj(func)
+
+
+def _make_admin(CProteusAdmin, on_log):
+    """CProteusAdmin(log callback), working with pythonnet 2 and 3.
+
+    1. pass the Python function as it is (pythonnet 2)
+    2. wrap it in the constructor's delegate type (pythonnet 3)
+    3. no callback at all - only the DLL's debug log forwarding is lost
+    """
+    try:
+        return CProteusAdmin(on_log)
+    except TypeError:
+        pass
+    try:
+        return CProteusAdmin(_delegate_for(CProteusAdmin, on_log))
+    except Exception as exc:  # noqa: BLE001 - fall back to no callback
+        log.debug("TEPAdmin log callback not connected: %s", exc)
+    return CProteusAdmin(None)
 
 
 def _net_bytes(buf, n: int) -> bytes:
